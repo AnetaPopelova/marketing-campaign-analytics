@@ -82,6 +82,45 @@
   }
   #theme-toggle:hover { border-color: var(--accent); }
 
+  .filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 20px;
+    margin: 20px 0 4px;
+    padding: 14px 16px;
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .filter-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .filter-label { font-size: 12px; color: var(--text-muted); margin-right: 2px; }
+  .chip {
+    border: 1px solid var(--border);
+    background: var(--page);
+    color: var(--text-secondary);
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 13px;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .chip[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+  #range-select {
+    border: 1px solid var(--border);
+    background: var(--page);
+    color: var(--text-primary);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .empty-state { text-align: center; color: var(--text-muted); padding: 24px !important; white-space: normal; }
+
   .kpi-row {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -154,11 +193,27 @@
 </header>
 
 <main>
+  <section class="filter-bar">
+    <div class="filter-group">
+      <span class="filter-label">Kanály</span>
+      <div class="filter-group" id="channel-filters"></div>
+    </div>
+    <div class="filter-group">
+      <label class="filter-label" for="range-select">Období</label>
+      <select id="range-select">
+        <option value="all" selected>Vše</option>
+        <option value="4">Posledních 4 týdny</option>
+        <option value="8">Posledních 8 týdnů</option>
+        <option value="12">Posledních 12 týdnů</option>
+      </select>
+    </div>
+  </section>
+
   <section class="kpi-row">
     {% for kpi in kpis %}
     <div class="kpi-tile">
       <div class="label">{{ kpi.label }}</div>
-      <div class="value">{{ kpi.value }}</div>
+      <div class="value" id="kpi-{{ kpi.key }}">{{ kpi.value }}</div>
     </div>
     {% endfor %}
   </section>
@@ -187,7 +242,7 @@
             <th class="num">ROAS</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="campaign-table-body">
           {% for row in table_rows %}
           <tr>
             <td>{{ row.campaign_name }}</td>
@@ -209,6 +264,7 @@
   report se automaticky přegeneruje přes GitHub Actions.
 </footer>
 
+<script id="campaign-data" type="application/json">{{ raw_data_json | safe }}</script>
 <script>
   (function () {
     var root = document.documentElement;
@@ -220,35 +276,221 @@
         (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
     }
 
+    var FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', sans-serif";
     var CHART_THEMES = {
-      light: { bg: "#fcfcfb", text: "#0b0b0b", grid: "#e1e0d9", line: "#c3c2b7" },
-      dark: { bg: "#1a1a19", text: "#ffffff", grid: "#2c2c2a", line: "#383835" }
+      light: { bg: "#fcfcfb", text: "#0b0b0b", grid: "#e1e0d9", line: "#c3c2b7", blue: "#2a78d6", aqua: "#1baf7a" },
+      dark: { bg: "#1a1a19", text: "#ffffff", grid: "#2c2c2a", line: "#383835", blue: "#3987e5", aqua: "#199e70" }
     };
 
-    function applyChartTheme(theme) {
-      var t = CHART_THEMES[theme];
-      document.querySelectorAll(".js-plotly-plot").forEach(function (el) {
-        Plotly.relayout(el, {
-          paper_bgcolor: t.bg,
-          plot_bgcolor: t.bg,
-          "font.color": t.text,
-          "xaxis.gridcolor": t.grid,
-          "xaxis.linecolor": t.line,
-          "yaxis.gridcolor": t.grid,
-          "yaxis.linecolor": t.line
-        });
+    var RAW_DATA = JSON.parse(document.getElementById("campaign-data").textContent);
+    var state = { channels: new Set(), cutoff: null };
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
       });
+    }
+    function groupThousands(n) {
+      return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+    }
+    function fmtCzk(v) { return groupThousands(v) + " Kč"; }
+    function fmtNum(v) { return groupThousands(v); }
+    function fmtPct(v) { return v.toFixed(1) + " %"; }
+    function fmtRoas(v) { return v.toFixed(2) + "×"; }
+    function setText(id, text) { document.getElementById(id).textContent = text; }
+
+    function weekKey(dateStr) {
+      var d = new Date(dateStr + "T00:00:00Z");
+      d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+      return d.toISOString().slice(0, 10);
+    }
+
+    function aggregateBy(rows, keyFn) {
+      var map = new Map();
+      rows.forEach(function (r) {
+        var key = keyFn(r);
+        if (!map.has(key)) map.set(key, { spend: 0, revenue: 0, conversions: 0, clicks: 0, impressions: 0 });
+        var agg = map.get(key);
+        agg.spend += r.spend;
+        agg.revenue += r.revenue;
+        agg.conversions += r.conversions;
+        agg.clicks += r.clicks;
+        agg.impressions += r.impressions;
+      });
+      map.forEach(function (agg) { agg.roas = agg.spend ? agg.revenue / agg.spend : 0; });
+      return map;
+    }
+
+    function computeCutoff(rangeValue) {
+      if (rangeValue === "all" || !RAW_DATA.length) return null;
+      var weeksBack = parseInt(rangeValue, 10);
+      var maxDate = RAW_DATA.reduce(function (max, r) { return r.date > max ? r.date : max; }, RAW_DATA[0].date);
+      var d = new Date(maxDate + "T00:00:00Z");
+      d.setUTCDate(d.getUTCDate() - weeksBack * 7);
+      return d.toISOString().slice(0, 10);
+    }
+
+    function baseLayout(title, theme, yTitle) {
+      var t = CHART_THEMES[theme];
+      return {
+        title: { text: title, font: { size: 15, family: FONT_FAMILY, color: t.text }, x: 0, xanchor: "left" },
+        margin: { l: 48, r: 16, t: 48, b: 36 },
+        paper_bgcolor: t.bg,
+        plot_bgcolor: t.bg,
+        font: { family: FONT_FAMILY, color: t.text, size: 12 },
+        xaxis: { gridcolor: t.grid, linecolor: t.line, zeroline: false },
+        yaxis: { gridcolor: t.grid, linecolor: t.line, zeroline: false, title: yTitle },
+        hovermode: "x unified",
+        showlegend: false,
+        height: 320
+      };
+    }
+
+    function barLayout(title, theme, xTitle) {
+      var t = CHART_THEMES[theme];
+      var layout = baseLayout(title, theme);
+      layout.yaxis = { autorange: "reversed", showgrid: false, automargin: true };
+      layout.xaxis = { gridcolor: t.grid, linecolor: t.line, title: xTitle };
+      return layout;
+    }
+
+    function lineTrace(x, y, color) {
+      return [{
+        x: x, y: y, mode: "lines+markers", type: "scatter",
+        line: { color: color, width: 2, shape: "spline", smoothing: 0.3 },
+        marker: { size: 7, color: color },
+        hovertemplate: "%{x|%d.%m.%Y}<br>%{y:,.0f}<extra></extra>"
+      }];
+    }
+
+    function barTraceH(labels, values, color, suffix) {
+      return [{
+        y: labels, x: values, type: "bar", orientation: "h",
+        marker: { color: color, cornerradius: 4 },
+        hovertemplate: "%{y}<br>%{x:,.2f}" + (suffix || "") + "<extra></extra>"
+      }];
+    }
+
+    function buildChannelChips() {
+      var totals = aggregateBy(RAW_DATA, function (r) { return r.channel; });
+      var channels = Array.from(totals.entries())
+        .sort(function (a, b) { return b[1].spend - a[1].spend; })
+        .map(function (e) { return e[0]; });
+      var container = document.getElementById("channel-filters");
+      container.innerHTML = "";
+      channels.forEach(function (ch) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip";
+        btn.textContent = ch;
+        btn.setAttribute("aria-pressed", "true");
+        btn.addEventListener("click", function () {
+          var pressed = btn.getAttribute("aria-pressed") === "true";
+          if (pressed && state.channels.size === 1) return;
+          if (pressed) { state.channels.delete(ch); btn.setAttribute("aria-pressed", "false"); }
+          else { state.channels.add(ch); btn.setAttribute("aria-pressed", "true"); }
+          renderAll();
+        });
+        container.appendChild(btn);
+      });
+      return channels;
+    }
+
+    function renderAll() {
+      var theme = currentTheme();
+      var t = CHART_THEMES[theme];
+      var rows = RAW_DATA.filter(function (r) {
+        return state.channels.has(r.channel) && (!state.cutoff || r.date >= state.cutoff);
+      });
+
+      var totals = rows.reduce(function (acc, r) {
+        acc.spend += r.spend; acc.revenue += r.revenue; acc.impressions += r.impressions;
+        acc.clicks += r.clicks; acc.conversions += r.conversions;
+        return acc;
+      }, { spend: 0, revenue: 0, impressions: 0, clicks: 0, conversions: 0 });
+
+      var ctr = totals.impressions ? totals.clicks / totals.impressions * 100 : 0;
+      var cpa = totals.conversions ? totals.spend / totals.conversions : 0;
+      var roas = totals.spend ? totals.revenue / totals.spend : 0;
+
+      setText("kpi-spend", fmtCzk(totals.spend));
+      setText("kpi-revenue", fmtCzk(totals.revenue));
+      setText("kpi-roas", fmtRoas(roas));
+      setText("kpi-conversions", fmtNum(totals.conversions));
+      setText("kpi-ctr", fmtPct(ctr));
+      setText("kpi-cpa", fmtCzk(cpa));
+
+      var weeklyMap = new Map();
+      rows.forEach(function (r) {
+        var wk = weekKey(r.date);
+        if (!weeklyMap.has(wk)) weeklyMap.set(wk, { spend: 0, conversions: 0 });
+        var w = weeklyMap.get(wk);
+        w.spend += r.spend; w.conversions += r.conversions;
+      });
+      var weeks = Array.from(weeklyMap.keys()).sort();
+      var weeklySpend = weeks.map(function (w) { return weeklyMap.get(w).spend; });
+      var weeklyConv = weeks.map(function (w) { return weeklyMap.get(w).conversions; });
+
+      Plotly.react("chart-spend-trend", lineTrace(weeks, weeklySpend, t.blue), baseLayout("Týdenní útrata", theme, "Kč"));
+      Plotly.react("chart-conversions-trend", lineTrace(weeks, weeklyConv, t.aqua), baseLayout("Týdenní konverze", theme, "počet"));
+
+      var channelMap = aggregateBy(rows, function (r) { return r.channel; });
+      var channelEntries = Array.from(channelMap.entries()).sort(function (a, b) { return b[1].spend - a[1].spend; });
+      Plotly.react(
+        "chart-channel-spend",
+        barTraceH(channelEntries.map(function (e) { return e[0]; }), channelEntries.map(function (e) { return e[1].spend; }), t.blue),
+        barLayout("Útrata podle kanálu", theme, "Kč")
+      );
+
+      var campaignMap = aggregateBy(rows, function (r) { return r.campaign_name + "||" + r.channel; });
+      var campaignEntries = Array.from(campaignMap.entries()).map(function (entry) {
+        var parts = entry[0].split("||");
+        var agg = entry[1];
+        return { campaign_name: parts[0], channel: parts[1], spend: agg.spend, revenue: agg.revenue, conversions: agg.conversions, roas: agg.roas };
+      });
+
+      var top = campaignEntries.slice().sort(function (a, b) { return b.roas - a.roas; }).slice(0, 8);
+      Plotly.react(
+        "chart-top-campaigns",
+        barTraceH(top.map(function (c) { return c.campaign_name; }), top.map(function (c) { return c.roas; }), t.aqua, "×"),
+        barLayout("TOP kampaně podle ROAS", theme, "ROAS (×)")
+      );
+
+      var tableRows = campaignEntries.slice().sort(function (a, b) { return b.spend - a.spend; });
+      var tbody = document.getElementById("campaign-table-body");
+      if (tableRows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">Žádná data pro zvolený filtr.</td></tr>';
+      } else {
+        tbody.innerHTML = tableRows.map(function (c) {
+          return "<tr>" +
+            "<td>" + escapeHtml(c.campaign_name) + "</td>" +
+            "<td>" + escapeHtml(c.channel) + "</td>" +
+            "<td class=\"num\">" + fmtCzk(c.spend) + "</td>" +
+            "<td class=\"num\">" + fmtCzk(c.revenue) + "</td>" +
+            "<td class=\"num\">" + fmtNum(c.conversions) + "</td>" +
+            "<td class=\"num\">" + (c.spend ? fmtRoas(c.roas) : "—") + "</td>" +
+            "</tr>";
+        }).join("");
+      }
     }
 
     document.getElementById("theme-toggle").addEventListener("click", function () {
       var next = currentTheme() === "dark" ? "light" : "dark";
       root.setAttribute("data-theme", next);
       localStorage.setItem("theme", next);
-      applyChartTheme(next);
+      renderAll();
+    });
+
+    document.getElementById("range-select").addEventListener("change", function (e) {
+      state.cutoff = computeCutoff(e.target.value);
+      renderAll();
     });
 
     window.addEventListener("DOMContentLoaded", function () {
-      applyChartTheme(currentTheme());
+      var channels = buildChannelChips();
+      state.channels = new Set(channels);
+      state.cutoff = computeCutoff(document.getElementById("range-select").value);
+      renderAll();
     });
   })();
 </script>

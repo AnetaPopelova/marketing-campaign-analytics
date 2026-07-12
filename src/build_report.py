@@ -1,5 +1,6 @@
 """Vygeneruje statickou HTML prezentaci výsledků do docs/index.html
 (publikuje se přes GitHub Pages)."""
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -127,13 +128,20 @@ def main() -> None:
     }
 
     kpis = [
-        {"label": "Celková útrata", "value": fmt_czk(m["total_spend"])},
-        {"label": "Celkové tržby", "value": fmt_czk(m["total_revenue"])},
-        {"label": "ROAS", "value": fmt_roas(m["roas"])},
-        {"label": "Konverze", "value": fmt_num(m["total_conversions"])},
-        {"label": "CTR", "value": fmt_pct(m["ctr"])},
-        {"label": "CPA", "value": fmt_czk(m["cpa"])},
+        {"key": "spend", "label": "Celková útrata", "value": fmt_czk(m["total_spend"])},
+        {"key": "revenue", "label": "Celkové tržby", "value": fmt_czk(m["total_revenue"])},
+        {"key": "roas", "label": "ROAS", "value": fmt_roas(m["roas"])},
+        {"key": "conversions", "label": "Konverze", "value": fmt_num(m["total_conversions"])},
+        {"key": "ctr", "label": "CTR", "value": fmt_pct(m["ctr"])},
+        {"key": "cpa", "label": "CPA", "value": fmt_czk(m["cpa"])},
     ]
+
+    # Data na úrovni jednotlivých řádků pro klientské filtrování (chipy kanálů,
+    # výběr období) — grafy a KPI se pak v prohlížeči přepočítají přes JS bez buildu.
+    raw_records = df.assign(date=df["date"].dt.strftime("%Y-%m-%d"))[
+        ["date", "campaign_name", "channel", "spend", "impressions", "clicks", "conversions", "revenue"]
+    ].to_dict("records")
+    raw_data_json = json.dumps(raw_records, ensure_ascii=False).replace("</", "<\\/")
 
     table_rows = []
     for row in m["by_campaign"].to_dict("records"):
@@ -155,6 +163,7 @@ def main() -> None:
         kpis=kpis,
         charts=charts,
         table_rows=table_rows,
+        raw_data_json=raw_data_json,
         date_from=m["date_from"].strftime("%d.%m.%Y"),
         date_to=m["date_to"].strftime("%d.%m.%Y"),
         generated_at=datetime.now(timezone.utc).strftime("%d.%m.%Y %H:%M UTC"),

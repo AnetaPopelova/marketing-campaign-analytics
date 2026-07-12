@@ -21,6 +21,19 @@ REQUIRED_COLUMNS = [
 ]
 NUMERIC_COLUMNS = ["spend", "impressions", "clicks", "conversions", "revenue"]
 
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}")
+
+
+def _parse_date(value):
+    """ISO tvar (2026-05-10, jak ho exportuje Google Sheets) parsuje přímo;
+    ostatní tvary (např. české 10.5.2026) přes dayfirst=True. Míchat oba
+    přístupy najednou přes jeden pd.to_datetime(dayfirst=True) volání by u
+    ISO dat občas prohodilo den a měsíc a tiše je zahodilo jako neplatné."""
+    text = str(value).strip()
+    if _ISO_DATE_RE.match(text):
+        return pd.to_datetime(text, errors="coerce")
+    return pd.to_datetime(text, errors="coerce", dayfirst=True)
+
 
 def _clean_numeric(value) -> float:
     """Vyčistí buňky typu '3 540,50 Kč' na float 3540.5. Prázdné/neplatné -> 0."""
@@ -60,7 +73,7 @@ def load_campaign_data() -> pd.DataFrame:
             + f". Očekávané sloupce jsou: {', '.join(REQUIRED_COLUMNS)}."
         )
 
-    df["date"] = pd.to_datetime(df["date"], dayfirst=True, errors="coerce")
+    df["date"] = df["date"].apply(_parse_date)
     df = df.dropna(subset=["date"])
 
     for col in NUMERIC_COLUMNS:
