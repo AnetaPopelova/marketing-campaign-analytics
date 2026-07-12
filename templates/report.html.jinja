@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marketingová analýza kampaní</title>
+<script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+<style>
+  :root {
+    --page: #f9f9f7;
+    --surface-1: #fcfcfb;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #898781;
+    --grid: #e1e0d9;
+    --border: rgba(11, 11, 11, 0.10);
+    --accent: #2a78d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0d0d0d;
+      --surface-1: #1a1a19;
+      --text-primary: #ffffff;
+      --text-secondary: #c3c2b7;
+      --text-muted: #898781;
+      --grid: #2c2c2a;
+      --border: rgba(255, 255, 255, 0.10);
+      --accent: #3987e5;
+    }
+  }
+  :root[data-theme="dark"] {
+    --page: #0d0d0d;
+    --surface-1: #1a1a19;
+    --text-primary: #ffffff;
+    --text-secondary: #c3c2b7;
+    --text-muted: #898781;
+    --grid: #2c2c2a;
+    --border: rgba(255, 255, 255, 0.10);
+    --accent: #3987e5;
+  }
+  :root[data-theme="light"] {
+    --page: #f9f9f7;
+    --surface-1: #fcfcfb;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #898781;
+    --grid: #e1e0d9;
+    --border: rgba(11, 11, 11, 0.10);
+    --accent: #2a78d6;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--text-primary);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1100px; margin: 0 auto; padding: 0 24px 64px; }
+
+  header {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 32px 24px 8px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  header h1 { font-size: 22px; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--text-secondary); font-size: 14px; }
+
+  #theme-toggle {
+    border: 1px solid var(--border);
+    background: var(--surface-1);
+    color: var(--text-primary);
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  #theme-toggle:hover { border-color: var(--accent); }
+
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin: 24px 0;
+  }
+  .kpi-tile {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+  }
+  .kpi-tile .label { font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+  .kpi-tile .value { font-size: 22px; font-weight: 600; }
+
+  .chart-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin: 12px 0;
+  }
+  @media (max-width: 720px) {
+    .chart-grid { grid-template-columns: 1fr; }
+  }
+  .chart-card {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 8px 8px 4px;
+    overflow: hidden;
+  }
+
+  .table-section { margin-top: 32px; }
+  .table-section h2 { font-size: 16px; margin: 0 0 12px; }
+  .table-wrap {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow-x: auto;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 560px; }
+  th, td { text-align: left; padding: 10px 14px; white-space: nowrap; }
+  th {
+    color: var(--text-muted);
+    font-weight: 500;
+    font-size: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  td { border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+  td:first-child, th:first-child { font-variant-numeric: normal; white-space: normal; }
+  tr:last-child td { border-bottom: none; }
+  td.num, th.num { text-align: right; }
+
+  footer {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 24px;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Marketingová výkonnost kampaní</h1>
+    <p>Období {{ date_from }} – {{ date_to }} · vygenerováno {{ generated_at }}</p>
+  </div>
+  <button id="theme-toggle" type="button" aria-label="Přepnout tmavý/světlý režim">🌓 Režim</button>
+</header>
+
+<main>
+  <section class="kpi-row">
+    {% for kpi in kpis %}
+    <div class="kpi-tile">
+      <div class="label">{{ kpi.label }}</div>
+      <div class="value">{{ kpi.value }}</div>
+    </div>
+    {% endfor %}
+  </section>
+
+  <section class="chart-grid">
+    <div class="chart-card">{{ charts.spend_trend | safe }}</div>
+    <div class="chart-card">{{ charts.conversions_trend | safe }}</div>
+  </section>
+
+  <section class="chart-grid">
+    <div class="chart-card">{{ charts.channel_spend | safe }}</div>
+    <div class="chart-card">{{ charts.top_campaigns | safe }}</div>
+  </section>
+
+  <section class="table-section">
+    <h2>Kampaně</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Kampaň</th>
+            <th>Kanál</th>
+            <th class="num">Útrata</th>
+            <th class="num">Tržby</th>
+            <th class="num">Konverze</th>
+            <th class="num">ROAS</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in table_rows %}
+          <tr>
+            <td>{{ row.campaign_name }}</td>
+            <td>{{ row.channel }}</td>
+            <td class="num">{{ row.spend }}</td>
+            <td class="num">{{ row.revenue }}</td>
+            <td class="num">{{ row.conversions }}</td>
+            <td class="num">{{ row.roas }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer>
+  Data načtena z Google Sheetu (nebo ukázková demo data, pokud sheet není připojen) ·
+  report se automaticky přegeneruje přes GitHub Actions.
+</footer>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    var stored = localStorage.getItem("theme");
+    if (stored) root.setAttribute("data-theme", stored);
+
+    function currentTheme() {
+      return root.getAttribute("data-theme") ||
+        (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    }
+
+    var CHART_THEMES = {
+      light: { bg: "#fcfcfb", text: "#0b0b0b", grid: "#e1e0d9", line: "#c3c2b7" },
+      dark: { bg: "#1a1a19", text: "#ffffff", grid: "#2c2c2a", line: "#383835" }
+    };
+
+    function applyChartTheme(theme) {
+      var t = CHART_THEMES[theme];
+      document.querySelectorAll(".js-plotly-plot").forEach(function (el) {
+        Plotly.relayout(el, {
+          paper_bgcolor: t.bg,
+          plot_bgcolor: t.bg,
+          "font.color": t.text,
+          "xaxis.gridcolor": t.grid,
+          "xaxis.linecolor": t.line,
+          "yaxis.gridcolor": t.grid,
+          "yaxis.linecolor": t.line
+        });
+      });
+    }
+
+    document.getElementById("theme-toggle").addEventListener("click", function () {
+      var next = currentTheme() === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      localStorage.setItem("theme", next);
+      applyChartTheme(next);
+    });
+
+    window.addEventListener("DOMContentLoaded", function () {
+      applyChartTheme(currentTheme());
+    });
+  })();
+</script>
+</body>
+</html>
